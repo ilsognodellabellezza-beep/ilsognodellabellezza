@@ -132,10 +132,29 @@ function mapReview(r: any): PendingReview {
 // ---------------------------------------------------------------------------
 // Caricamento (gestionale: richiede utente autenticato)
 // ---------------------------------------------------------------------------
+/**
+ * Legge TUTTE le righe di una tabella: Supabase ne restituisce al massimo 1000
+ * per richiesta, quindi si va avanti a blocchi finché non ne arrivano più.
+ * La query deve avere un ordinamento univoco (es. finire con .order('id')).
+ */
+async function fetchAll<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await page(rows.length, rows.length + 999);
+    if (error) return { data: rows, error };
+    if (!data?.length) return { data: rows, error: null };
+    rows.push(...data);
+  }
+}
+
 export async function loadManagementData(): Promise<void> {
   const [apps, clients] = await Promise.all([
-    supabase.from('appointments').select('*').order('date', { ascending: false }).order('time', { ascending: true }),
-    supabase.from('clients').select('*').order('full_name'),
+    fetchAll((from, to) =>
+      supabase.from('appointments').select('*').order('date', { ascending: false }).order('time', { ascending: true }).order('id').range(from, to)
+    ),
+    fetchAll((from, to) => supabase.from('clients').select('*').order('full_name').order('id').range(from, to)),
   ]);
   fail('lettura appuntamenti', apps.error);
   fail('lettura clienti', clients.error);
@@ -457,8 +476,8 @@ function downloadCsv(filename: string, headers: string[], rows: (string | number
  */
 export async function exportAccountingArchive(): Promise<{ appointments: number; clients: number }> {
   const [apps, clients] = await Promise.all([
-    supabase.from('appointments').select('*').order('date', { ascending: true }),
-    supabase.from('clients').select('*').order('full_name'),
+    fetchAll((from, to) => supabase.from('appointments').select('*').order('date', { ascending: true }).order('id').range(from, to)),
+    fetchAll((from, to) => supabase.from('clients').select('*').order('full_name').order('id').range(from, to)),
   ]);
   fail('lettura appuntamenti', apps.error);
   fail('lettura clienti', clients.error);
